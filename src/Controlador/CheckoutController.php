@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Controlador;
 
 use App\Database;
-use App\Modelo\Order;
 use App\Modelo\Product;
 use App\Modelo\User;
 use PDO;
@@ -15,13 +14,11 @@ final class CheckoutController extends BaseController
 {
     private $productModel;
     private $userModel;
-    private $orderModel;
 
     public function __construct()
     {
         $this->productModel = null;
         $this->userModel    = null;
-        $this->orderModel   = null;
     }
 
     private function getProductModel()
@@ -38,14 +35,6 @@ final class CheckoutController extends BaseController
             $this->userModel = new User();
         }
         return $this->userModel;
-    }
-
-    private function getOrderModel()
-    {
-        if ($this->orderModel === null) {
-            $this->orderModel = new Order();
-        }
-        return $this->orderModel;
     }
 
     private function jsonResponse(array $payload, int $statusCode = 200)
@@ -371,121 +360,5 @@ final class CheckoutController extends BaseController
             $err['error']   = 'Error intern en processar la reserva i crear la comanda.';
             $this->jsonResponse($err, 500);
         }
-    }
-
-    public function stripeWebhook()
-    {
-        $payload = file_get_contents('php://input');
-        if ($payload === false || $payload === '') {
-            http_response_code(400);
-            exit('Payload buit');
-        }
-
-        $sigHeader = '';
-        if (isset($_SERVER['HTTP_STRIPE_SIGNATURE'])) {
-            $sigHeader = (string) $_SERVER['HTTP_STRIPE_SIGNATURE'];
-        }
-
-        $webhookSecret = Database::env('STRIPE_WEBHOOK_SECRET', '');
-        if ($sigHeader === '' || $webhookSecret === '') {
-            http_response_code(400);
-            exit('Signatura o secret absent');
-        }
-
-        $timestamp = '';
-        $v1Signatures = [];
-        $parts = explode(',', $sigHeader);
-        foreach ($parts as $part) {
-            $kv = explode('=', trim($part), 2);
-            if (count($kv) === 2) {
-                if ($kv[0] === 't') {
-                    $timestamp = $kv[1];
-                } elseif ($kv[0] === 'v1') {
-                    $v1Signatures[] = $kv[1];
-                }
-            }
-        }
-
-        if ($timestamp === '' || !ctype_digit($timestamp) || empty($v1Signatures)) {
-            http_response_code(400);
-            exit('Capçalera de signatura no vàlida');
-        }
-
-        if (abs(time() - (int) $timestamp) > 300) {
-            http_response_code(400);
-            exit('Signatura caducada');
-        }
-
-        $signedPayload = $timestamp . '.' . $payload;
-        $expectedSig   = hash_hmac('sha256', $signedPayload, $webhookSecret);
-
-        $sigValid = false;
-        foreach ($v1Signatures as $candidateSig) {
-            if (hash_equals($expectedSig, $candidateSig)) {
-                $sigValid = true;
-                break;
-            }
-        }
-
-        if (!$sigValid) {
-            http_response_code(400);
-            exit('Signatura HMAC no vàlida');
-        }
-
-        $event = json_decode($payload, true);
-        if (!is_array($event) || empty($event['type'])) {
-            http_response_code(400);
-            exit('Esdeveniment JSON no vàlid');
-        }
-
-        $eventType = (string) $event['type'];
-        $paymentIntentId = '';
-        if (isset($event['data']['object']['id'])) {
-            $paymentIntentId = (string) $event['data']['object']['id'];
-        }
-
-        try {
-            if ($eventType === 'payment_intent.succeeded' && $paymentIntentId !== '') {
-                $this->getOrderModel()->markPaymentSucceeded($paymentIntentId);
-            } elseif ($eventType === 'payment_intent.payment_failed' && $paymentIntentId !== '') {
-                $this->getOrderModel()->markPaymentFailed($paymentIntentId);
-            }
-        } catch (Throwable $e) {
-            error_log('Stripe webhook DB error: ' . $e->getMessage());
-            http_response_code(500);
-            exit('Error intern');
-        }
-
-        http_response_code(200);
-        echo 'OK';
-        exit;
-    }
-
-    public function confirmation()
-    {
-        $_SESSION['cart'] = [];
-
-        $paymentIntentId = '';
-        if (isset($_GET['payment_intent'])) {
-            $paymentIntentId = trim((string) $_GET['payment_intent']);
-        }
-
-        $order = null;
-        if ($paymentIntentId !== '') {
-            try {
-                $candidate = $this->getOrderModel()->getOrderByPaymentIntent($paymentIntentId);
-                if ($candidate !== null && isset($_SESSION['user']['id']) && (string) $candidate['id_comprador'] === (string) $_SESSION['user']['id']) {
-                    $order = $candidate;
-                }
-            } catch (Throwable $e) {
-                error_log('Confirmation order lookup error: ' . $e->getMessage());
-            }
-        }
-
-        $viewData = [];
-        $viewData['pageTitle'] = 'Comanda confirmada';
-        $viewData['order']     = $order;
-
-        $this->render('checkout/confirmacio', $viewData);
     }
 }
