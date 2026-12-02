@@ -132,23 +132,71 @@ final class User
 
     public function getPendingRanchers()
     {
+        return $this->getRanchersByStatus('PENDENT');
+    }
+
+    public function getRanchersByStatus(string $status)
+    {
         $sql = 'SELECT u.id, u.nom, u.cognoms, u.email, u.telefon, pr.*
                 FROM usuaris u
                 INNER JOIN perfils_ramaders pr ON u.id = pr.id
-                WHERE pr.estat_validacio = \'PENDENT\'
+                WHERE pr.estat_validacio = :status
                 ORDER BY u.nom ASC';
 
-        $stmt = $this->db->query($sql);
+        $stmt = $this->db->prepare($sql);
+        $params = [];
+        $params['status'] = $status;
+        $stmt->execute($params);
         return $stmt->fetchAll();
     }
 
-    public function updateRancherStatus(string $rancherId, string $status)
+    public function getRancherStatusCounts()
     {
-        $stmt = $this->db->prepare('UPDATE perfils_ramaders SET estat_validacio = :status WHERE id = :id');
-        $params = [];
-        $params['status'] = $status;
-        $params['id']     = $rancherId;
-        $res = $stmt->execute($params);
+        $counts = [];
+        $counts['PENDENT']  = 0;
+        $counts['ACTIU']    = 0;
+        $counts['REBUTJAT'] = 0;
+
+        $sql = 'SELECT estat_validacio, COUNT(*) AS total
+                FROM perfils_ramaders
+                GROUP BY estat_validacio';
+
+        $stmt = $this->db->query($sql);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as $row) {
+            if (isset($row['estat_validacio']) && isset($row['total'])) {
+                $st = (string) $row['estat_validacio'];
+                $counts[$st] = (int) $row['total'];
+            }
+        }
+        return $counts;
+    }
+
+    public function updateRancherStatus(string $rancherId, string $status, string $motiuRebuig = '')
+    {
+        $res = false;
+        if ($status === 'REBUTJAT' && trim($motiuRebuig) !== '') {
+            try {
+                $stmt = $this->db->prepare('UPDATE perfils_ramaders SET estat_validacio = :status, motiu_rebuig = :motiu WHERE id = :id');
+                $params = [];
+                $params['status'] = $status;
+                $params['motiu']  = trim($motiuRebuig);
+                $params['id']     = $rancherId;
+                $res = $stmt->execute($params);
+            } catch (Throwable $e) {
+                $stmtFallback = $this->db->prepare('UPDATE perfils_ramaders SET estat_validacio = :status WHERE id = :id');
+                $fallbackParams = [];
+                $fallbackParams['status'] = $status;
+                $fallbackParams['id']     = $rancherId;
+                $res = $stmtFallback->execute($fallbackParams);
+            }
+        } else {
+            $stmt = $this->db->prepare('UPDATE perfils_ramaders SET estat_validacio = :status WHERE id = :id');
+            $params = [];
+            $params['status'] = $status;
+            $params['id']     = $rancherId;
+            $res = $stmt->execute($params);
+        }
 
         if ($res && $status === 'ACTIU') {
             $stmtUser = $this->db->prepare("UPDATE usuaris SET rol = 'RAMADER' WHERE id = :id");

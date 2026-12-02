@@ -32,10 +32,26 @@ final class AdminController extends BaseController
     public function pendingRanchers()
     {
         $this->requireAdmin();
-        $pending = $this->userModel->getPendingRanchers();
+
+        $activeStatus = 'PENDENT';
+        if (isset($_GET['estat'])) {
+            $reqStatus = strtoupper(trim((string) $_GET['estat']));
+            if ($reqStatus === 'PENDENT' || $reqStatus === 'ACTIU' || $reqStatus === 'REBUTJAT') {
+                $activeStatus = $reqStatus;
+            }
+        }
+
+        $ranchers = $this->userModel->getRanchersByStatus($activeStatus);
+        $counts   = $this->userModel->getRancherStatusCounts();
 
         $viewData = [];
-        $viewData['pending'] = $pending;
+        $viewData['pageTitle']     = 'Validació de ramaders';
+        $viewData['sidebarActive'] = 'ramaders';
+        $viewData['ranchers']      = $ranchers;
+        $viewData['pending']       = $ranchers;
+        $viewData['counts']        = $counts;
+        $viewData['activeStatus']  = $activeStatus;
+
         $this->render('admin/ramaders', $viewData);
     }
 
@@ -54,6 +70,11 @@ final class AdminController extends BaseController
             $action = trim((string) $_POST['accio']);
         }
 
+        $motiuRebuig = '';
+        if (isset($_POST['motiu_rebuig'])) {
+            $motiuRebuig = trim((string) $_POST['motiu_rebuig']);
+        }
+
         if ($rancherId === '' || ($action !== 'aprovar' && $action !== 'rebutjar')) {
             $_SESSION['flash_error'] = 'Paràmetres de validació incorrectes.';
             $this->redirect('/admin/ramaders');
@@ -65,7 +86,7 @@ final class AdminController extends BaseController
         }
 
         try {
-            $this->userModel->updateRancherStatus($rancherId, $newStatus);
+            $this->userModel->updateRancherStatus($rancherId, $newStatus, $motiuRebuig);
             if ($action === 'aprovar') {
                 $_SESSION['flash_success'] = 'Explotació ramadera aprovada amb èxit. L\'usuari ara té el rol RAMADER.';
             } else {
